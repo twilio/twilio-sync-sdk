@@ -1,19 +1,9 @@
-include ':convo-android-kt',
-        ':sync-android-kt',
-        ':sync-android-java',
-        ':sync-android-shared',
-        ':sync-testapp-java',
-        ':twilsock',
+include ':twilsock',
         ':utils',
         ':shared-internal',
         ':shared-public',
         ':shared-test'
 
-project(':convo-android-kt').projectDir = file("sdk/convo/convo-android-kt")
-project(':sync-android-kt').projectDir = file("sdk/sync/sync-android-kt")
-project(':sync-android-java').projectDir = file("sdk/sync/sync-android-java")
-project(':sync-android-shared').projectDir = file("sdk/sync/sync-android-shared")
-project(':sync-testapp-java').projectDir = file("sdk/sync/sync-testapp-java")
 project(':twilsock').projectDir = file("sdk/twilsock")
 project(':utils').projectDir = file("sdk/utils")
 project(':shared-internal').projectDir = file("sdk/shared/shared-internal")

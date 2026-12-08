@@ -15,6 +15,8 @@ concurrency:
 
 env:
   ARTIFACTORY_URL: ${{ vars.ARTIFACTORY_URL }}
+  ACCESS_TOKEN_SERVICE_URL: ${{ secrets.ACCESS_TOKEN_SERVICE_URL || 'unused' }}
+  TEST_TWILSOCK_SERVICE_URL: ${{ secrets.TEST_TWILSOCK_SERVICE_URL || 'unused' }}
 
 jobs:
   build-and-test:
@@ -79,6 +81,8 @@ jobs:
           ./gradlew --no-daemon --stacktrace
           -Psonatype.username=unused -Psonatype.password=unused
           -PgitHash=${{ github.sha }} -PgitTag=
+          -PACCESS_TOKEN_SERVICE_URL="$ACCESS_TOKEN_SERVICE_URL"
+          -PTEST_TWILSOCK_SERVICE_URL="$TEST_TWILSOCK_SERVICE_URL"
           ${{ matrix.build-tasks }}
 
       - name: Unit tests ${{ matrix.module }}
@@ -87,6 +91,8 @@ jobs:
           ./gradlew --no-daemon --stacktrace
           -Psonatype.username=unused -Psonatype.password=unused
           -PgitHash=${{ github.sha }} -PgitTag=
+          -PACCESS_TOKEN_SERVICE_URL="$ACCESS_TOKEN_SERVICE_URL"
+          -PTEST_TWILSOCK_SERVICE_URL="$TEST_TWILSOCK_SERVICE_URL"
           ${{ matrix.test-tasks }}
 
       - name: Print SHA-256 of AARs
