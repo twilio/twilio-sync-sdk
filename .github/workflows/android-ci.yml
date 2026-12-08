@@ -130,3 +130,50 @@ jobs:
             echo "build-and-test result: ${{ needs.build-and-test.result }}"
             exit 1
           fi
+
+  twilsock-integration:
+    name: twilsock integration
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-x64
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Accept Android SDK licenses
+        run: |
+          : "${ANDROID_HOME:=${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$ANDROID_HOME" ] || [ ! -d "$ANDROID_HOME" ]; then
+            echo "::error::Android SDK not found on this runner (ANDROID_HOME=$ANDROID_HOME)"
+            exit 1
+          fi
+          SDKMANAGER="$(command -v sdkmanager || ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+
+      - name: Twilsock integration tests
+        run: >-
+          ./gradlew --no-daemon --stacktrace
+          -Psonatype.username=unused -Psonatype.password=unused
+          -PgitHash=${{ github.sha }} -PgitTag=
+          -PACCESS_TOKEN_SERVICE_URL="$ACCESS_TOKEN_SERVICE_URL"
+          -PTEST_TWILSOCK_SERVICE_URL="$TEST_TWILSOCK_SERVICE_URL"
+          twilsock:testReleaseUnitTest --tests 'com.twilio.twilsock.client.test.integration.*'
+
+      - name: Upload integration test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: twilsock-integration-test-results
+          path: sdk/twilsock/build/test-results/testReleaseUnitTest
+          if-no-files-found: warn
