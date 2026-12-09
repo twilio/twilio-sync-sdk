@@ -113,7 +113,20 @@ println "need to publish shared-public: $needPublishSharedPublic"
 def gitHash = findProperty("gitHash") ?: "HEAD"
 def gitTag = findProperty("gitTag") ?: ""
 
+// Local Maven repository with the artifacts a release would publish (POMs, Gradle module
+// metadata, AARs, sources). Used to test a release candidate from a file:// repository.
+publishing {
+    repositories {
+        maven {
+            name = 'staging'
+            url = uri("$buildDir/staging-repo")
+        }
+    }
+}
+
 signing {
+    // Unsigned staging builds (CI on pull requests) have no signing key.
+    required = project.hasProperty('signing.keyId')
     sign publishing.publications
 }
 
@@ -150,6 +163,7 @@ if (needPublishTwilsock) {
 
     // Following dependencies just to make gradle 8 happy
     tasks['publishTwilsockReleasePublicationToSonatypeRepository'].mustRunAfter(':twilsock:reZipReleaseAar')
+    tasks['publishTwilsockReleasePublicationToStagingRepository'].mustRunAfter(':twilsock:reZipReleaseAar')
     tasks['generateMetadataFileForTwilsockReleasePublication'].mustRunAfter(':twilsock:reZipReleaseAar')
 }
 
@@ -184,6 +198,7 @@ if (needPublishSharedInternal) {
 
     // Following dependencies just to make gradle 8 happy
     tasks['publishSharedInternalReleasePublicationToSonatypeRepository'].mustRunAfter(':shared-internal:reZipReleaseAar')
+    tasks['publishSharedInternalReleasePublicationToStagingRepository'].mustRunAfter(':shared-internal:reZipReleaseAar')
     tasks['generateMetadataFileForSharedInternalReleasePublication'].mustRunAfter(':shared-internal:reZipReleaseAar')
 }
 
@@ -218,6 +233,7 @@ if (needPublishSharedPublic) {
 
     // Following dependencies just to make gradle 8 happy
     tasks['publishSharedPublicReleasePublicationToSonatypeRepository'].mustRunAfter(':shared-public:reZipReleaseAar')
+    tasks['publishSharedPublicReleasePublicationToStagingRepository'].mustRunAfter(':shared-public:reZipReleaseAar')
     tasks['generateMetadataFileForSharedPublicReleasePublication'].mustRunAfter(':shared-public:reZipReleaseAar')
 }
 
