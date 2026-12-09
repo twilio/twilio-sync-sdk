@@ -1,0 +1,278 @@
+
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  ARTIFACTORY_URL: ${{ vars.ARTIFACTORY_URL }}
+  ACCESS_TOKEN_SERVICE_URL: ${{ secrets.ACCESS_TOKEN_SERVICE_URL || 'unused' }}
+  TEST_TWILSOCK_SERVICE_URL: ${{ secrets.TEST_TWILSOCK_SERVICE_URL || 'unused' }}
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.module }}
+    runs-on: ubuntu-x64
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - module: shared-internal
+            output-dir: sdk/shared/shared-internal/build
+            build-tasks: shared-internal:assembleRelease shared-internal:assembleAndroidTest shared-internal:packageSources
+            test-tasks: shared-internal:testReleaseUnitTest
+          - module: shared-public
+            output-dir: sdk/shared/shared-public/build
+            build-tasks: shared-public:assembleRelease shared-public:packageSources
+            test-tasks: ""
+          - module: twilsock
+            output-dir: sdk/twilsock/build
+            build-tasks: twilsock:assembleRelease twilsock:assembleAndroidTest twilsock:packageSources
+            
+            # run on trusted infrastructure.
+            test-tasks: twilsock:testReleaseUnitTest --tests 'com.twilio.twilsock.client.test.unit.*'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The Gradle build inspects git history (need-publish-module.gradle ->
+          # check-module-changes.gradle): it fails if a module changed since its
+          # version bump. That needs the full history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Artifactory OIDC login
+        if: ${{ false }}
+        uses: twilio/sdk-actions/artifactory-oidc@26f95a54e57993c1bf3b26bec2905f395814c23a # v1.0.0
+        with:
+          ecosystem: gradle
+
+      - name: Accept Android SDK licenses
+        run: |
+          : "${ANDROID_HOME:=${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$ANDROID_HOME" ] || [ ! -d "$ANDROID_HOME" ]; then
+            echo "::error::Android SDK not found on this runner (ANDROID_HOME=$ANDROID_HOME)"
+            exit 1
+          fi
+          SDKMANAGER="$(command -v sdkmanager || ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+
+      - name: Build ${{ matrix.module }}
+        run: >-
+          ./gradlew --no-daemon --stacktrace
+          -Psonatype.username=unused -Psonatype.password=unused
+          -PgitHash=${{ github.sha }} -PgitTag=
+          -PACCESS_TOKEN_SERVICE_URL="$ACCESS_TOKEN_SERVICE_URL"
+          -PTEST_TWILSOCK_SERVICE_URL="$TEST_TWILSOCK_SERVICE_URL"
+          ${{ matrix.build-tasks }}
+
+      - name: Unit tests ${{ matrix.module }}
+        if: ${{ matrix.test-tasks != '' }}
+        run: >-
+          ./gradlew --no-daemon --stacktrace
+          -Psonatype.username=unused -Psonatype.password=unused
+          -PgitHash=${{ github.sha }} -PgitTag=
+          -PACCESS_TOKEN_SERVICE_URL="$ACCESS_TOKEN_SERVICE_URL"
+          -PTEST_TWILSOCK_SERVICE_URL="$TEST_TWILSOCK_SERVICE_URL"
+          ${{ matrix.test-tasks }}
+
+      - name: Print SHA-256 of AARs
+        run: |
+          find "${{ matrix.output-dir }}/outputs/aar" -name '*.aar' -exec shasum -a 256 {} +
+
+      - name: Upload AARs and sources
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.module }}-build
+          path: |
+            ${{ matrix.output-dir }}/outputs/aar/*.aar
+            ${{ matrix.output-dir }}/libs/*.jar
+          if-no-files-found: error
+
+      - name: Upload unit test results
+        if: ${{ always() && matrix.test-tasks != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.module }}-test-results
+          path: ${{ matrix.output-dir }}/test-results/testReleaseUnitTest
+          if-no-files-found: warn
+
+  # Single stable check name for branch protection (replaces CircleCI "wait-tests-passed").
+  android-ci-passed:
+    name: Android CI passed
+    needs: build-and-test
+    if: ${{ always() }}
+    runs-on: ubuntu-x64
+    permissions: {}
+    steps:
+      - name: Require all build-and-test jobs to succeed
+        run: |
+          if [ "${{ needs.build-and-test.result }}" != "success" ]; then
+            echo "build-and-test result: ${{ needs.build-and-test.result }}"
+            exit 1
+          fi
+
+  twilsock-integration:
+    name: twilsock integration
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-x64
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Accept Android SDK licenses
+        run: |
+          : "${ANDROID_HOME:=${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$ANDROID_HOME" ] || [ ! -d "$ANDROID_HOME" ]; then
+            echo "::error::Android SDK not found on this runner (ANDROID_HOME=$ANDROID_HOME)"
+            exit 1
+          fi
+          SDKMANAGER="$(command -v sdkmanager || ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+
+      - name: Twilsock integration tests
+        run: >-
+          ./gradlew --no-daemon --stacktrace
+          -Psonatype.username=unused -Psonatype.password=unused
+          -PgitHash=${{ github.sha }} -PgitTag=
+          -PACCESS_TOKEN_SERVICE_URL="$ACCESS_TOKEN_SERVICE_URL"
+          -PTEST_TWILSOCK_SERVICE_URL="$TEST_TWILSOCK_SERVICE_URL"
+          twilsock:testReleaseUnitTest --tests 'com.twilio.twilsock.client.test.integration.*'
+
+      - name: Upload integration test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: twilsock-integration-test-results
+          path: sdk/twilsock/build/test-results/testReleaseUnitTest
+          if-no-files-found: warn
+
+  firebase-test-lab:
+    name: firebase test lab ${{ matrix.module }}
+    # Fork PRs never receive secrets.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-x64
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      GCLOUD_SETTINGS: ${{ secrets.GCLOUD_SETTINGS }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - module: twilsock
+            test-apk: sdk/twilsock/build/outputs/apk/androidTest/release/twilsock-release-androidTest.apk
+            shards: 5
+          - module: shared-internal
+            test-apk: sdk/shared/shared-internal/build/outputs/apk/androidTest/release/shared-internal-release-androidTest.apk
+            # shared-internal does not have enough tests to fill the default 5 shards.
+            shards: 1
+    steps:
+      - name: Check for GCLOUD_SETTINGS
+        if: ${{ env.GCLOUD_SETTINGS == '' }}
+        run: echo "::warning::GCLOUD_SETTINGS secret is not set; Firebase Test Lab was skipped"
+
+      - name: Checkout
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Java
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Accept Android SDK licenses
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        run: |
+          : "${ANDROID_HOME:=${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$ANDROID_HOME" ] || [ ! -d "$ANDROID_HOME" ]; then
+            echo "::error::Android SDK not found on this runner (ANDROID_HOME=$ANDROID_HOME)"
+            exit 1
+          fi
+          SDKMANAGER="$(command -v sdkmanager || ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+
+      - name: Check gcloud and gsutil
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        run: |
+          for tool in gcloud gsutil; do
+            command -v "$tool" > /dev/null || { echo "::error::$tool not found on this runner"; exit 1; }
+          done
+          gcloud --version
+
+      - name: Build host app and ${{ matrix.module }} test APK
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        run: >-
+          ./gradlew --no-daemon --stacktrace
+          -Psonatype.username=unused -Psonatype.password=unused
+          -PgitHash=${{ github.sha }} -PgitTag=
+          -PACCESS_TOKEN_SERVICE_URL="$ACCESS_TOKEN_SERVICE_URL"
+          -PTEST_TWILSOCK_SERVICE_URL="$TEST_TWILSOCK_SERVICE_URL"
+          ftl-host-app:assembleDebug ${{ matrix.module }}:assembleAndroidTest
+
+      - name: Authenticate with Google Cloud
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        run: |
+          umask 077
+          printf '%s' "$GCLOUD_SETTINGS" | base64 --decode > "$RUNNER_TEMP/gcloud-key.json"
+          gcloud config set project rtd-shared-lib
+          gcloud auth activate-service-account rtd-shared-lib@appspot.gserviceaccount.com \
+            --key-file="$RUNNER_TEMP/gcloud-key.json" --project=rtd-shared-lib
+
+      - name: Run ${{ matrix.module }} tests in Firebase Test Lab
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        run: >-
+          ./BuildScripts/run-sdk-android-tests-in-gcloud.sh
+          sdk/ftl-host-app/build/outputs/apk/debug/ftl-host-app-debug.apk
+          "${{ matrix.test-apk }}"
+          -release
+          ${{ matrix.shards }}
+
+      - name: Remove Google Cloud key
+        if: ${{ always() && env.GCLOUD_SETTINGS != '' }}
+        run: rm -f "$RUNNER_TEMP/gcloud-key.json"
+
+      - name: Upload Firebase Test Lab results
+        if: ${{ always() && env.GCLOUD_SETTINGS != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.module }}-ftl-results
+          path: /tmp/gcloud-results
+          if-no-files-found: warn
