@@ -2,10 +2,12 @@ include ':twilsock',
         ':utils',
         ':shared-internal',
         ':shared-public',
-        ':shared-test'
+        ':shared-test',
+        ':ftl-host-app'
 
 project(':twilsock').projectDir = file("sdk/twilsock")
 project(':utils').projectDir = file("sdk/utils")
 project(':shared-internal').projectDir = file("sdk/shared/shared-internal")
 project(':shared-public').projectDir = file("sdk/shared/shared-public")
 project(':shared-test').projectDir = file("sdk/shared/shared-test")
+project(':ftl-host-app').projectDir = file("sdk/ftl-host-app")

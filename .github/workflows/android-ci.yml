@@ -177,3 +177,102 @@ jobs:
           name: twilsock-integration-test-results
           path: sdk/twilsock/build/test-results/testReleaseUnitTest
           if-no-files-found: warn
+
+  firebase-test-lab:
+    name: firebase test lab ${{ matrix.module }}
+    # Fork PRs never receive secrets.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-x64
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      GCLOUD_SETTINGS: ${{ secrets.GCLOUD_SETTINGS }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - module: twilsock
+            test-apk: sdk/twilsock/build/outputs/apk/androidTest/release/twilsock-release-androidTest.apk
+            shards: 5
+          - module: shared-internal
+            test-apk: sdk/shared/shared-internal/build/outputs/apk/androidTest/release/shared-internal-release-androidTest.apk
+            # shared-internal does not have enough tests to fill the default 5 shards.
+            shards: 1
+    steps:
+      - name: Check for GCLOUD_SETTINGS
+        if: ${{ env.GCLOUD_SETTINGS == '' }}
+        run: echo "::warning::GCLOUD_SETTINGS secret is not set; Firebase Test Lab was skipped"
+
+      - name: Checkout
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Java
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Accept Android SDK licenses
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        run: |
+          : "${ANDROID_HOME:=${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$ANDROID_HOME" ] || [ ! -d "$ANDROID_HOME" ]; then
+            echo "::error::Android SDK not found on this runner (ANDROID_HOME=$ANDROID_HOME)"
+            exit 1
+          fi
+          SDKMANAGER="$(command -v sdkmanager || ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+
+      - name: Check gcloud and gsutil
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        run: |
+          for tool in gcloud gsutil; do
+            command -v "$tool" > /dev/null || { echo "::error::$tool not found on this runner"; exit 1; }
+          done
+          gcloud --version
+
+      - name: Build host app and ${{ matrix.module }} test APK
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        run: >-
+          ./gradlew --no-daemon --stacktrace
+          -Psonatype.username=unused -Psonatype.password=unused
+          -PgitHash=${{ github.sha }} -PgitTag=
+          -PACCESS_TOKEN_SERVICE_URL="$ACCESS_TOKEN_SERVICE_URL"
+          -PTEST_TWILSOCK_SERVICE_URL="$TEST_TWILSOCK_SERVICE_URL"
+          ftl-host-app:assembleDebug ${{ matrix.module }}:assembleAndroidTest
+
+      - name: Authenticate with Google Cloud
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        run: |
+          umask 077
+          printf '%s' "$GCLOUD_SETTINGS" | base64 --decode > "$RUNNER_TEMP/gcloud-key.json"
+          gcloud config set project rtd-shared-lib
+          gcloud auth activate-service-account rtd-shared-lib@appspot.gserviceaccount.com \
+            --key-file="$RUNNER_TEMP/gcloud-key.json" --project=rtd-shared-lib
+
+      - name: Run ${{ matrix.module }} tests in Firebase Test Lab
+        if: ${{ env.GCLOUD_SETTINGS != '' }}
+        run: >-
+          ./BuildScripts/run-sdk-android-tests-in-gcloud.sh
+          sdk/ftl-host-app/build/outputs/apk/debug/ftl-host-app-debug.apk
+          "${{ matrix.test-apk }}"
+          -release
+          ${{ matrix.shards }}
+
+      - name: Remove Google Cloud key
+        if: ${{ always() && env.GCLOUD_SETTINGS != '' }}
+        run: rm -f "$RUNNER_TEMP/gcloud-key.json"
+
+      - name: Upload Firebase Test Lab results
+        if: ${{ always() && env.GCLOUD_SETTINGS != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.module }}-ftl-results
+          path: /tmp/gcloud-results
+          if-no-files-found: warn

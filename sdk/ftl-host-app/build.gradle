@@ -1,0 +1,18 @@
+// Empty host application for Firebase Test Lab.
+//
+// FTL instrumentation runs need an `--app` APK next to the test APK. The library modules'
+// androidTest APKs (twilsock, shared-internal) are self-instrumenting, so the host app only
+// has to exist and be installable. It intentionally has no dependencies.
+apply plugin: 'com.android.application'
+
+android {
+    namespace "com.twilio.ftl.hostapp"
+    compileSdk androidCompileSdkVersion
+
+    defaultConfig {
+        applicationId "com.twilio.ftl.hostapp"
+
+        minSdk androidMinSdkVersion
+        targetSdk androidCompileSdkVersion
+    }
+}
