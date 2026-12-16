@@ -8,7 +8,7 @@ metadata:
   description: "Twilio Sync SDK for Android and iOS"
   annotations:
     jira/project-key: FLEXSDK
-    pagerduty.com/service-id: PLW9MMV
+    pagerduty.com/service-id: PD32U72
     twilio.com/email: team_flex-sdk@twilio.com
     twilio.com/ldap-group: team_flex-sdk
     twilio.com/service-tier: "5"
