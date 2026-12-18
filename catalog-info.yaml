@@ -8,9 +8,9 @@ metadata:
   description: "Twilio Sync SDK for Android and iOS"
   annotations:
     jira/project-key: CONVO
-    pagerduty.com/service-id: PLW9MMV
+    pagerduty.com/service-id: PW6CPHN
     twilio.com/email: conversations-eng-all@twilio.com
-    twilio.com/ldap-group: team_convo-edge
+    twilio.com/ldap-group: team_convo-engine
     twilio.com/service-tier: "5"
     twilio.com/slack-channel-name: "#help-conversations-classic"
     twilio.com/in-scope-sox: "false"
