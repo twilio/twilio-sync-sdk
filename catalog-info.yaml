@@ -25,5 +25,5 @@ metadata:
 spec:
   type: service
   lifecycle: production
-  owner: group:default/sup-org-2806
+  owner: group:default/sup-org-2546
   system: conversations-sdk
