@@ -1,0 +1,156 @@
+name: Prepare release
+
+# Bumps the version of the selected libraries and opens a release PR.
+# The PR runs Android CI (including the `maven-repo` artifact for manual testing).
+# Merging it to main starts the publish workflow.
+
+on:
+  # TEMP-DRYRUN: remove this push trigger before merging
+  push:
+    branches: [gha-android-ci]
+    paths: [.github/workflows/prepare-release.yml]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: bump versions and print the diff and PR body, but do not push or open a PR"
+        type: boolean
+        default: true
+      twilsock:
+        description: "twilsock: none, patch, minor, major or an explicit X.Y.Z"
+        required: true
+        default: none
+      shared-internal:
+        description: "shared-internal: none, patch, minor, major or an explicit X.Y.Z"
+        required: true
+        default: none
+      shared-public:
+        description: "shared-public: none, patch, minor, major or an explicit X.Y.Z"
+        required: true
+        default: none
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-release
+  cancel-in-progress: false
+
+jobs:
+  prepare-release:
+    name: Prepare release PR
+    # TEMP-DRYRUN: restore `&& github.ref == 'refs/heads/main'`
+    if: github.repository_owner == 'twilio' && (github.ref == 'refs/heads/main' || github.event_name == 'push')
+    runs-on: ubuntu-x64
+    # Approval gate: a reviewer confirms the release before anything is pushed.
+    environment: production
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      DRY_RUN: ${{ github.event_name == 'push' && 'true' || inputs.dry_run }}
+      IN_TWILSOCK: ${{ github.event_name == 'push' && 'patch' || inputs.twilsock }}
+      IN_SHARED_INTERNAL: ${{ github.event_name == 'push' && 'none' || inputs.shared-internal }}
+      IN_SHARED_PUBLIC: ${{ github.event_name == 'push' && 'none' || inputs.shared-public }}
+      # A PR opened with GITHUB_TOKEN does not trigger other workflows, so CI would not run
+      # on the release PR. Provide RELEASE_BOT_TOKEN (contents + pull requests write) to avoid that.
+      GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          persist-credentials: true
+
+      - name: Bump versions
+        id: bump
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          bump_one() { # name, file, property, dir, request
+            local name="$1" file="$2" prop="$3" dir="$4" req="$5"
+            [ "$req" = "none" ] && return 0
+            local cur
+            cur=$(sed -n "s/.*${prop} = \"\([0-9.]*\)\".*/\1/p" "$file")
+            [ -n "$cur" ] || { echo "::error::cannot read $prop from $file"; exit 1; }
+            IFS=. read -r ma mi pa <<< "$cur"
+            local next
+            case "$req" in
+              patch) next="$ma.$mi.$((pa + 1))" ;;
+              minor) next="$ma.$((mi + 1)).0" ;;
+              major) next="$((ma + 1)).0.0" ;;
+              *)
+                [[ "$req" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$name: invalid version '$req'"; exit 1; }
+                next="$req" ;;
+            esac
+            if [ "$next" = "$cur" ]; then
+              echo "::error::$name: version $next is already current"; exit 1
+            fi
+            sed -i "s/${prop} = \"$cur\"/${prop} = \"$next\"/" "$file"
+
+            local last
+            last=$(git log -1 --pretty=%H -- "$file")
+            {
+              echo "### $name $cur -> $next"
+              git log --no-merges --pretty='- %s (%h)' "$last"..HEAD -- "$dir" | head -50
+              echo
+            } >> "$RUNNER_TEMP/notes.md"
+            SUMMARY="${SUMMARY:+$SUMMARY, }$name $next"
+            BRANCH_PART="${BRANCH_PART:+$BRANCH_PART-}$name-$next"
+          }
+
+          SUMMARY=""; BRANCH_PART=""
+          : > "$RUNNER_TEMP/notes.md"
+          bump_one twilsock        sdk/utils/twilsock-version.gradle        twilsockVersion       sdk/twilsock                "$IN_TWILSOCK"
+          bump_one shared-internal sdk/utils/shared-internal-version.gradle sharedInternalVersion sdk/shared/shared-internal "$IN_SHARED_INTERNAL"
+          bump_one shared-public   sdk/utils/shared-public-version.gradle   sharedPublicVersion   sdk/shared/shared-public   "$IN_SHARED_PUBLIC"
+
+          if [ -z "$SUMMARY" ]; then
+            echo "::error::Nothing to release: every module is set to 'none'"; exit 1
+          fi
+          echo "summary=$SUMMARY" >> "$GITHUB_OUTPUT"
+          echo "branch=release/$BRANCH_PART" >> "$GITHUB_OUTPUT"
+          git diff --stat
+
+      - name: Commit, push and open PR
+        shell: bash
+        env:
+          SUMMARY: ${{ steps.bump.outputs.summary }}
+          BRANCH: ${{ steps.bump.outputs.branch }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
+            echo "::error::Branch $BRANCH already exists"; exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add sdk/utils/*-version.gradle
+          git commit -m "Release: $SUMMARY"
+
+          {
+            echo "Release: $SUMMARY"
+            echo
+            echo "Merge with a **merge commit** after the release candidate is verified."
+            echo "Merging to \`main\` starts the publish workflow."
+            echo
+            echo "## Changes since the previous version"
+            echo
+            cat "$RUNNER_TEMP/notes.md"
+          } > "$RUNNER_TEMP/body.md"
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: would push $BRANCH and open a PR titled 'Release: $SUMMARY'"
+            git show --stat HEAD
+            echo "----- PR body -----"
+            cat "$RUNNER_TEMP/body.md"
+            exit 0
+          fi
+
+          git push origin "$BRANCH"
+          gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "Release: $SUMMARY" \
+            --body-file "$RUNNER_TEMP/body.md"

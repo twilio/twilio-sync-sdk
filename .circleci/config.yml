@@ -1106,6 +1106,7 @@ workflows:
   #=========================================================================
 
   build-and-test:
+    when: false
     jobs:
       - prepare-dependencies:
           <<: *any-branch-or-rc-tag-filter
@@ -1240,6 +1241,7 @@ workflows:
   #=========================================================================
 
   promote-to-release-android:
+    when: false
     jobs:
       - prepare-release-tool:
           <<: *release-android-tag-filter
@@ -1277,6 +1279,7 @@ workflows:
             - approve-after-maven-central-publish
 
   promote-to-release-ios:
+    when: false
     jobs:
       - distribute-sdk-ios:
           <<: *release-ios-tag-filter

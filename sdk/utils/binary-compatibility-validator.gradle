@@ -9,4 +9,5 @@ apiValidation {
      */
     findProject("sync-testapp-java")?.with { ignoredProjects += "sync-testapp-java" }
     findProject("shared-test")?.with { ignoredProjects += "shared-test" }
+    findProject("ftl-host-app")?.with { ignoredProjects += "ftl-host-app" }
 }
