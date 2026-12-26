@@ -77,7 +77,7 @@ data class ErrorInfo(
 
     companion object {
         /**
-         * This status is set if error occured in the SDK and is not related to network operations.
+         * This status is set if error occurred in the SDK and is not related to network operations.
          */
         @JvmStatic
         val CLIENT_ERROR = 0
